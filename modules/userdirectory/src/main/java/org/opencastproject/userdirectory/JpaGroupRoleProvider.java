@@ -235,18 +235,11 @@ public class JpaGroupRoleProvider implements AAIRoleProvider, GroupProvider, Gro
       }
     }
 
-    Set<Role> result = new HashSet<>();
-    int i = 0;
-    for (Role entry : roles) {
-      if (limit != 0 && result.size() >= limit) {
-        break;
-      }
-      if (i >= offset) {
-        result.add(entry);
-      }
-      i++;
-    }
-    return result.iterator();
+    return roles.stream()
+        .sorted(Role.BY_NAME)  // Sort for consistent returns on limit+offset
+        .skip(offset)
+        .limit(limit > 0 ? limit : Long.MAX_VALUE)
+        .iterator();
   }
 
   /**
