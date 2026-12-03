@@ -217,13 +217,16 @@ public class SeriesServiceImpl extends AbstractIndexProducer implements SeriesSe
         return (updated == null) ? null : dublinCore;
       }
       return dc;
+    } catch (UnauthorizedException e) {
+      throw e;
     } catch (Exception e) {
       throw new SeriesException(e);
     }
   }
 
   /** Check if <code>dc</code> is new and, if so, return an updated version ready to store. */
-  private Optional<DublinCoreCatalog> isNew(DublinCoreCatalog dc) throws SeriesServiceDatabaseException {
+  private Optional<DublinCoreCatalog> isNew(DublinCoreCatalog dc) throws SeriesServiceDatabaseException,
+            UnauthorizedException {
     final String id = dc.getFirst(DublinCore.PROPERTY_IDENTIFIER);
     if (id != null) {
       try {
@@ -240,7 +243,7 @@ public class SeriesServiceImpl extends AbstractIndexProducer implements SeriesSe
 
   @Override
   public boolean updateAccessControl(final String seriesId, final AccessControlList accessControl)
-          throws NotFoundException, SeriesException {
+          throws NotFoundException, SeriesException, UnauthorizedException {
     return updateAccessControl(seriesId, accessControl, false);
   }
 
@@ -248,36 +251,38 @@ public class SeriesServiceImpl extends AbstractIndexProducer implements SeriesSe
   @Override
   public boolean updateAccessControl(final String seriesId, final AccessControlList accessControl,
           boolean overrideEpisodeAcl)
-          throws NotFoundException, SeriesException {
+          throws NotFoundException, SeriesException, UnauthorizedException {
     if (StringUtils.isEmpty(seriesId)) {
       throw new IllegalArgumentException("Series ID parameter must not be null or empty.");
     }
     if (accessControl == null) {
       throw new IllegalArgumentException("ACL parameter must not be null");
     }
-    if (needsUpdate(seriesId, accessControl) || overrideEpisodeAcl) {
-      logger.debug("Updating ACL of series {}", seriesId);
-      boolean updated;
 
-      try {
+    boolean updated = false;
+    logger.debug("Updating ACL of series {}", seriesId);
+    try {
+      if (needsUpdate(seriesId, accessControl) || overrideEpisodeAcl) {
         updated = persistence.storeSeriesAccessControl(seriesId, accessControl);
         //update Elasticsearch index
         updateSeriesAclInIndex(seriesId, accessControl);
         // still sent for other asynchronous updates
         triggerEventHandlers(SeriesItem.updateAcl(seriesId, accessControl, overrideEpisodeAcl));
-      } catch (SeriesServiceDatabaseException e) {
-        logger.error("Could not update series {} with access control rules", seriesId, e);
-        throw new SeriesException(e);
+
+        return updated;
+      } else {
+        // TODO: not the right return code!
+        return true;
       }
-      return updated;
-    } else {
-      // todo not the right return code
-      return true;
+    } catch (SeriesServiceDatabaseException e) {
+      logger.error("Could not update series {} with access control rules", seriesId, e);
+      throw new SeriesException(e);
     }
   }
 
   /** Check if <code>acl</code> needs to be updated for the given series. */
-  private boolean needsUpdate(String seriesId, AccessControlList acl) throws SeriesException {
+  private boolean needsUpdate(String seriesId, AccessControlList acl) throws SeriesException,
+            UnauthorizedException {
     try {
       return !equals(persistence.getAccessControlList(seriesId), acl);
     } catch (NotFoundException e) {
@@ -307,7 +312,8 @@ public class SeriesServiceImpl extends AbstractIndexProducer implements SeriesSe
   }
 
   @Override
-  public DublinCoreCatalog getSeries(String seriesID) throws SeriesException, NotFoundException {
+  public DublinCoreCatalog getSeries(String seriesID)
+          throws SeriesException, NotFoundException, UnauthorizedException {
     try {
       return persistence.getSeries(seriesID);
     } catch (SeriesServiceDatabaseException e) {
@@ -334,7 +340,8 @@ public class SeriesServiceImpl extends AbstractIndexProducer implements SeriesSe
     }
   }
 
-  public AccessControlList getSeriesAccessControl(String seriesID) throws NotFoundException, SeriesException {
+  public AccessControlList getSeriesAccessControl(String seriesID)
+          throws NotFoundException, SeriesException, UnauthorizedException {
     try {
       return persistence.getAccessControlList(seriesID);
     } catch (SeriesServiceDatabaseException e) {
@@ -576,7 +583,7 @@ public class SeriesServiceImpl extends AbstractIndexProducer implements SeriesSe
                   updatedSeriesData = getThemePropertyUpdateFunction(seriesId,
                           Optional.ofNullable(properties.get(THEME_PROPERTY_NAME)), organization.getId())
                       .apply(updatedSeriesData);
-                } catch (NotFoundException | SeriesServiceDatabaseException e) {
+                } catch (NotFoundException | SeriesServiceDatabaseException | UnauthorizedException e) {
                   logger.error("Error reading properties of series {}", seriesId, e);
                 }
                 updatedSeriesRange.add(updatedSeriesData.get());
